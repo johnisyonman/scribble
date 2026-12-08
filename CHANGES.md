@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- **Faster erase, no "Working…" popup.** The busy overlay is gone (it cost two
+  extra e-ink refreshes and delayed the erase). Stroke points on the page are
+  now read all at once instead of one stroke at a time, the page size is read
+  alongside the elements, and the FILE:READ check is skipped once "Always
+  allow" was granted. Needs on-device timing (`getElementsMs` / `pointsMs` in
+  the debug log).
+
 ## v1.2.0 — 2026-08-31
 
 - **Updated for the new Supernote plugin permission system** (firmware

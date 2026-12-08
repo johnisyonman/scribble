@@ -1,6 +1,8 @@
 /**
- * Busy overlay — shown via PluginManager.showPluginView() while a slow
- * operation runs, hidden with closePluginView() when it finishes. Static (no
+ * Busy overlay. No longer shown during erase (it only added two e-ink
+ * refreshes and delay); kept so the host still has a registered root
+ * component. If re-enabled: PluginManager.showPluginView() / closePluginView().
+ * Static (no
  * animated spinner — e-ink doesn't refresh smoothly enough for one to look
  * good).
  *

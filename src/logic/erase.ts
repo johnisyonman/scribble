@@ -31,6 +31,12 @@ import {
 
 const TYPE_STROKE = 0;
 
+// FILE:READ, once granted, is remembered for the life of the plugin process so
+// every erase doesn't pay a hasPermission bridge round-trip. Cleared if a page
+// read fails (the user may have revoked it in Settings), so the next erase
+// re-checks and re-prompts.
+let readGrantedCache = false;
+
 /** Two bounding boxes are the same stroke read back (all corners within eps). */
 function sameBbox(a: Bbox, b: Bbox, eps = 3): boolean {
   return (
@@ -53,19 +59,12 @@ export async function eraseByScribble(
     dlog(`${LOG} erase: busy — ignoring`);
     return;
   }
-  let viewShown = false;
   let lassoOpen = false;
   let pageEls: any[] = [];
   try {
-    // Non-blocking "Working…" overlay; the page read can take seconds on a dense
-    // page (getElements marshals every element).
-    try {
-      await PluginManager.showPluginView();
-      viewShown = true;
-    } catch (e) {
-      dlog(`${LOG} erase: showPluginView failed: ${e}`);
-    }
-
+    // No "Working…" overlay: showing/closing the plugin view costs two extra
+    // full e-ink refreshes and delays the erase itself, for a message the user
+    // doesn't need — the strokes disappearing is the feedback.
     const scribbleBox = bboxOf(scribblePts);
     if (!scribbleBox) {
       dlog(`${LOG} erase: scribble has no bbox`);
@@ -78,19 +77,24 @@ export async function eraseByScribble(
     // only needs FILE:READ: the delete itself goes through the Comm API
     // lasso pipeline below, not a direct PluginFileAPI write (see
     // PERM_FILE_READ's comment in constants.ts).
-    let readGranted = false;
-    try {
-      const hasRes = await PluginManager.hasPermission(PERM_FILE_READ);
-      readGranted = hasRes === 1;
-      if (!readGranted) {
-        const reqRes = await PluginManager.requestPermission(
-          PERM_FILE_READ,
-          'Scribble needs to read the page to find strokes to erase.',
-        );
-        readGranted = reqRes === 1 || reqRes === 2;
+    let readGranted = readGrantedCache;
+    if (!readGranted) {
+      try {
+        const hasRes = await PluginManager.hasPermission(PERM_FILE_READ);
+        readGranted = hasRes === 1;
+        readGrantedCache = readGranted;
+        if (!readGranted) {
+          const reqRes = await PluginManager.requestPermission(
+            PERM_FILE_READ,
+            'Scribble needs to read the page to find strokes to erase.',
+          );
+          readGranted = reqRes === 1 || reqRes === 2;
+          // Only "Always allow" (1) is remembered; "This time only" (2) re-asks.
+          readGrantedCache = reqRes === 1;
+        }
+      } catch (e) {
+        dlog(`${LOG} erase: FILE:READ permission check/request threw: ${e}`);
       }
-    } catch (e) {
-      dlog(`${LOG} erase: FILE:READ permission check/request threw: ${e}`);
     }
     if (!readGranted) {
       dlog(`${LOG} erase: FILE:READ not granted — aborting`);
@@ -100,29 +104,45 @@ export async function eraseByScribble(
       return;
     }
 
-    // Find the pre-existing strokes the candidate actually crosses.
+    // Find the pre-existing strokes the candidate actually crosses. The page
+    // size is independent of the element read, so fetch both at once.
     const t0 = Date.now();
-    const elsRes: any = await PluginFileAPI.getElements(page, filePath);
-    pageEls = elsRes?.success ? (elsRes.result ?? []) : [];
+    const [elsRes, psRes]: any[] = await Promise.all([
+      PluginFileAPI.getElements(page, filePath),
+      PluginFileAPI.getPageSize(filePath, page),
+    ]);
+    if (!elsRes?.success) {
+      dlog(`${LOG} erase: getElements failed ${JSON.stringify(elsRes?.error)}`);
+      readGrantedCache = false;
+      return;
+    }
+    pageEls = elsRes.result ?? [];
+    const tRead = Date.now();
+    // Every stroke's points come from native in 2 bridge calls. Awaiting them
+    // one stroke at a time made the scan cost (strokes × round-trip latency) —
+    // the dominant erase cost on a full page. Issue them all at once instead.
+    const strokes = pageEls.filter(e => e?.type === TYPE_STROKE && e?.uuid !== scribbleEl?.uuid);
+    const allPts = await Promise.all(strokes.map(e => readStrokePoints(e)));
     const crossed: { uuid: string; box: Bbox }[] = [];
-    for (const e of pageEls) {
-      if (e?.type !== TYPE_STROKE || e?.uuid === scribbleEl?.uuid) continue;
-      const pts = await readStrokePoints(e);
+    strokes.forEach((e, i) => {
+      const pts = allPts[i];
       const box = bboxOf(pts);
-      if (!box || !bboxesOverlap(box, scribbleBox)) continue; // cheap prefilter
+      if (!box || !bboxesOverlap(box, scribbleBox)) return; // cheap prefilter
       // Robust self-exclusion: the just-drawn stroke is ALSO in getElements,
       // often with a different uuid (uuid isn't consistent across SDK APIs), so
       // the uuid check above can miss it. Skip it by geometry — otherwise a
       // self-intersecting cursive word "crosses itself" and erases itself.
-      if (sameBbox(box, scribbleBox)) continue;
+      if (sameBbox(box, scribbleBox)) return;
       if (polylinesCross(scribblePts, pts)) crossed.push({ uuid: e.uuid, box });
-    }
-    dlog(`${LOG} erase: pageElements=${pageEls.length} crossed=${crossed.length} readMs=${Date.now() - t0}`);
+    });
+    dlog(
+      `${LOG} erase: pageElements=${pageEls.length} crossed=${crossed.length} ` +
+        `getElementsMs=${tRead - t0} pointsMs=${Date.now() - tRead}`,
+    );
 
     // Lasso the union bbox of the crossed strokes plus the scribble itself.
     const region = unionBbox([scribbleBox, ...crossed.map(c => c.box)]);
     if (!region) return;
-    const psRes: any = await PluginFileAPI.getPageSize(filePath, page);
     const pageSize: any = psRes?.success ? psRes.result : null;
     if (!pageSize || typeof pageSize.width !== 'number' || typeof pageSize.height !== 'number') {
       dlog(`${LOG} erase: getPageSize failed (${JSON.stringify(psRes)})`);
@@ -177,8 +197,5 @@ export async function eraseByScribble(
       try { e?.recycle?.(); } catch { /* ignore */ }
     }
     releaseBusy();
-    if (viewShown) {
-      try { await PluginManager.closePluginView(); } catch (e) { dlog(`${LOG} erase: closePluginView failed: ${e}`); }
-    }
   }
 }
