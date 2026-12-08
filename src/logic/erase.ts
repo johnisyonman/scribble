@@ -12,13 +12,14 @@
  */
 
 import { PluginCommAPI, PluginFileAPI, PluginManager } from 'sn-plugin-lib';
-import { dlog, DIRECT_DELETE, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
+import { DIAG, dlog, DIRECT_DELETE, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
 import { acquireBusy, releaseBusy } from './busy';
 import { notify } from './notify';
 import {
   Bbox,
   bboxesOverlap,
   bboxOf,
+  diagonalOf,
   emrBboxToAndroidRect,
   emrBboxToScreenRect,
   padRect,
@@ -49,15 +50,16 @@ function sameBbox(a: Bbox, b: Bbox, eps = 3): boolean {
 
 /**
  * Deletes elements by (numInPage, layerNum) through PluginCommAPI
- * .deletePageElements, one call per layer. True only if every call succeeded.
+ * .deletePageElements, one call per layer. Returns '' if every call
+ * succeeded, otherwise a short reason (for the diagnostic message).
  */
 async function deleteByIndex(
   targets: { num: number; layer: number }[],
   page: number,
-): Promise<boolean> {
+): Promise<string> {
   const byLayer = new Map<number, number[]>();
   for (const t of targets) {
-    if (!Number.isInteger(t.num) || t.num < 1) return false;
+    if (!Number.isInteger(t.num) || t.num < 1) return `bad num ${t.num}`;
     const layer = Number.isInteger(t.layer) ? t.layer : 0;
     byLayer.set(layer, [...(byLayer.get(layer) ?? []), t.num]);
   }
@@ -65,14 +67,15 @@ async function deleteByIndex(
     for (const [layer, nums] of byLayer) {
       const res: any = await (PluginCommAPI as any).deletePageElements(nums, page, layer);
       if (!res?.success || res.result === false) {
-        dlog(`${LOG} erase: deletePageElements failed layer=${layer} ${JSON.stringify(res?.error)}`);
-        return false;
+        const why = `layer=${layer} nums=${nums.join(',')} res=${JSON.stringify(res)}`;
+        dlog(`${LOG} erase: deletePageElements failed ${why}`);
+        return why;
       }
     }
-    return true;
+    return '';
   } catch (e) {
     dlog(`${LOG} erase: deletePageElements threw: ${e}`);
-    return false;
+    return `threw ${e}`;
   }
 }
 
@@ -163,7 +166,14 @@ export async function eraseByScribble(
       // often with a different uuid (uuid isn't consistent across SDK APIs), so
       // match it by uuid OR geometry — otherwise a self-intersecting cursive
       // word "crosses itself" and erases itself.
-      if (e?.uuid === scribbleEl?.uuid || sameBbox(box, scribbleBox)) {
+      const isSelf =
+        e?.uuid === scribbleEl?.uuid ||
+        sameBbox(box, scribbleBox) ||
+        // Same sample count + near-identical box: the same stroke read back
+        // with slightly different rounding.
+        (pts.length === scribblePts.length &&
+          sameBbox(box, scribbleBox, Math.max(3, 0.02 * diagonalOf(scribbleBox))));
+      if (isSelf) {
         if (!self) self = { num: e.numInPage, layer: e.layerNum };
         return;
       }
@@ -180,9 +190,28 @@ export async function eraseByScribble(
     // index. No lasso is created, so no selection box flashes on screen, and
     // nothing un-crossed inside the union box is taken along. Falls back to the
     // lasso pipeline if the scribble wasn't found or the call fails.
-    if (DIRECT_DELETE && self && (await deleteByIndex([self, ...crossed], page))) {
-      dlog(`${LOG} erase: direct delete crossed=${crossed.length} ok`);
-      return;
+    // If the just-drawn stroke isn't in getElements yet, use the index the
+    // PEN_UP payload carries for it.
+    let selfSrc = self ? 'page' : 'none';
+    if (!self && Number.isInteger(scribbleEl?.numInPage) && scribbleEl.numInPage >= 1) {
+      self = { num: scribbleEl.numInPage, layer: scribbleEl.layerNum };
+      selfSrc = 'penup';
+    }
+    let directErr = '';
+    if (DIRECT_DELETE && self) {
+      directErr = await deleteByIndex([self, ...crossed], page);
+      if (!directErr) {
+        dlog(`${LOG} erase: direct delete crossed=${crossed.length} self=${selfSrc} ok`);
+        return;
+      }
+    }
+    if (DIAG && DIRECT_DELETE) {
+      await notify(
+        `[Scribble test] fell back to lasso. self=${selfSrc} ` +
+          `penupNum=${scribbleEl?.numInPage} penupLayer=${scribbleEl?.layerNum} ` +
+          `pageEls=${pageEls.length} strokes=${strokes.length} crossed=${crossed.length} ` +
+          `err=${directErr || 'no self'}`,
+      );
     }
 
     // Lasso the union bbox of the crossed strokes plus the scribble itself.

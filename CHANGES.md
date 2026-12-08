@@ -1,5 +1,14 @@
 # Changes
 
+## v1.2.4 (test build d) — 2026-12-08
+
+- On device, 1.2.3-c still showed a selection box on the scribble: the
+  just-drawn stroke wasn't matched in `getElements`, so the direct delete
+  was skipped and the lasso fallback ran. Matching is looser now (same
+  sample count + near-identical box), and the PEN_UP payload's own
+  `numInPage` is used if the stroke still isn't found. Test build shows a
+  dialog explaining why whenever it falls back to the lasso.
+
 ## v1.2.3 (test build c) — 2026-12-08
 
 - **No selection at all.** Hiding the lasso (1.2.2 a/b) made no visible
