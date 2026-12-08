@@ -1,5 +1,9 @@
 # Changes
 
+## v1.3.1 — 2026-12-08
+
+- Cleaner Restore button icon (a standard undo arrow, same grey as the plugin icon).
+
 ## v1.3.0 — 2026-12-08
 
 - **Erase without a selection box.** Scribble deletes exactly the strokes the
