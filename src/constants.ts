@@ -9,7 +9,7 @@ export function dlog(...args: any[]): void {
 
 // Logged at each action start to confirm which build is actually live: pushing a
 // new .snplg doesn't always replace the running one. Bump per deploy.
-export const BUILD_TAG = 'v1.2.4-d';
+export const BUILD_TAG = 'v1.2.5-e';
 
 // Scribble detection: a scribble is a single CONSISTENT back-and-forth.
 // - MIN_CONCENTRATION: how aligned the stroke's segments are to one axis (0–1).
@@ -55,6 +55,11 @@ export const LASSO_HIDE_STATE: 1 | 3 = 3;
 // currently-open file). The lasso-delete pipeline (PluginCommAPI) needs no
 // permission of its own — see SDK_DOC.md.
 export const PERM_FILE_READ = 'plugin.permission.FILE:READ';
+
+// Gates PluginCommAPI.deletePageElements (the direct, selection-free delete):
+// on-device it fails with 1501 without FILE:WRITE, and docs.supernote.com's
+// permission page says element deletes are validated against FILE:WRITE.
+export const PERM_FILE_WRITE = 'plugin.permission.FILE:WRITE';
 
 // SDK element type codes (from getElements / getLassoElements).
 export const ELEMENT_TYPES = {

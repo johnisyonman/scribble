@@ -1,5 +1,16 @@
 # Changes
 
+## v1.2.5 (test build e) — 2026-12-08
+
+- 1.2.4-d's dialog showed why the direct delete fell back: `deletePageElements`
+  needs **FILE:WRITE** (error 1501). Scribble now declares FILE:WRITE and asks
+  for it once, at the first erase that would use the direct delete. If you
+  decline, erase still works through the lasso (with the selection box) and
+  you aren't asked again until the plugin restarts.
+- Fixed permission caching: per docs.supernote.com, `requestPermission`
+  returns 1 = allow this time, 2 = always allow (the code had them swapped).
+  Grants are now remembered only for the running plugin process.
+
 ## v1.2.4 (test build d) — 2026-12-08
 
 - On device, 1.2.3-c still showed a selection box on the scribble: the

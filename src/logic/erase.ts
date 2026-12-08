@@ -12,7 +12,16 @@
  */
 
 import { PluginCommAPI, PluginFileAPI, PluginManager } from 'sn-plugin-lib';
-import { DIAG, dlog, DIRECT_DELETE, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
+import {
+  DIAG,
+  dlog,
+  DIRECT_DELETE,
+  LASSO_HIDE_STATE,
+  LASSO_PAD_PX,
+  LOG,
+  PERM_FILE_READ,
+  PERM_FILE_WRITE,
+} from '../constants';
 import { acquireBusy, releaseBusy } from './busy';
 import { notify } from './notify';
 import {
@@ -32,11 +41,36 @@ import {
 
 const TYPE_STROKE = 0;
 
-// FILE:READ, once granted, is remembered for the life of the plugin process so
-// every erase doesn't pay a hasPermission bridge round-trip. Cleared if a page
-// read fails (the user may have revoked it in Settings), so the next erase
-// re-checks and re-prompts.
-let readGrantedCache = false;
+// Permission state, remembered for the life of the plugin process (an "allow
+// this time only" grant also ends with the process, so this never outlives it).
+// granted: skip the hasPermission round-trip on every erase. Cleared if a call
+// fails for lack of permission (revoked in Settings), so the next erase re-asks.
+// refused: the user said no (or cancelled) this session — don't re-prompt on
+// every scribble.
+const granted = new Set<string>();
+const refused = new Set<string>();
+
+async function ensurePermission(perm: string, desc: string): Promise<boolean> {
+  if (granted.has(perm)) return true;
+  if (refused.has(perm)) return false;
+  try {
+    if ((await PluginManager.hasPermission(perm)) === 1) {
+      granted.add(perm);
+      return true;
+    }
+    // 1 = allow this time only, 2 = always allow, 0 = don't allow, -1 = cancel.
+    const r = await PluginManager.requestPermission(perm, desc);
+    if (r === 1 || r === 2) {
+      granted.add(perm);
+      return true;
+    }
+  } catch (e) {
+    dlog(`${LOG} erase: permission ${perm} check/request threw: ${e}`);
+    return false;
+  }
+  refused.add(perm);
+  return false;
+}
 
 /** Two bounding boxes are the same stroke read back (all corners within eps). */
 function sameBbox(a: Bbox, b: Bbox, eps = 3): boolean {
@@ -105,29 +139,13 @@ export async function eraseByScribble(
 
     // Requested lazily, on the first actual erase, rather than upfront at
     // install/launch — matches the "just scribble" flow (SPEC.md), no setup
-    // step before the feature is ever used. Despite deleting content, this
-    // only needs FILE:READ: the delete itself goes through the Comm API
-    // lasso pipeline below, not a direct PluginFileAPI write (see
-    // PERM_FILE_READ's comment in constants.ts).
-    let readGranted = readGrantedCache;
-    if (!readGranted) {
-      try {
-        const hasRes = await PluginManager.hasPermission(PERM_FILE_READ);
-        readGranted = hasRes === 1;
-        readGrantedCache = readGranted;
-        if (!readGranted) {
-          const reqRes = await PluginManager.requestPermission(
-            PERM_FILE_READ,
-            'Scribble needs to read the page to find strokes to erase.',
-          );
-          readGranted = reqRes === 1 || reqRes === 2;
-          // Only "Always allow" (1) is remembered; "This time only" (2) re-asks.
-          readGrantedCache = reqRes === 1;
-        }
-      } catch (e) {
-        dlog(`${LOG} erase: FILE:READ permission check/request threw: ${e}`);
-      }
-    }
+    // step before the feature is ever used. FILE:READ is required (page read);
+    // FILE:WRITE only enables the direct, selection-free delete — without it
+    // the erase still works through the lasso pipeline.
+    const readGranted = await ensurePermission(
+      PERM_FILE_READ,
+      'Scribble needs to read the page to find strokes to erase.',
+    );
     if (!readGranted) {
       dlog(`${LOG} erase: FILE:READ not granted — aborting`);
       await notify(
@@ -145,7 +163,7 @@ export async function eraseByScribble(
     ]);
     if (!elsRes?.success) {
       dlog(`${LOG} erase: getElements failed ${JSON.stringify(elsRes?.error)}`);
-      readGrantedCache = false;
+      granted.delete(PERM_FILE_READ);
       return;
     }
     pageEls = elsRes.result ?? [];
@@ -198,14 +216,22 @@ export async function eraseByScribble(
       selfSrc = 'penup';
     }
     let directErr = '';
-    if (DIRECT_DELETE && self) {
-      directErr = await deleteByIndex([self, ...crossed], page);
+    const canWrite =
+      DIRECT_DELETE &&
+      !!self &&
+      (await ensurePermission(
+        PERM_FILE_WRITE,
+        'Allow Scribble to delete the strokes directly, without showing a selection box.',
+      ));
+    if (canWrite) {
+      directErr = await deleteByIndex([self!, ...crossed], page);
       if (!directErr) {
         dlog(`${LOG} erase: direct delete crossed=${crossed.length} self=${selfSrc} ok`);
         return;
       }
     }
-    if (DIAG && DIRECT_DELETE) {
+    if (directErr.includes('1501')) granted.delete(PERM_FILE_WRITE);
+    if (DIAG && canWrite) {
       await notify(
         `[Scribble test] fell back to lasso. self=${selfSrc} ` +
           `penupNum=${scribbleEl?.numInPage} penupLayer=${scribbleEl?.layerNum} ` +
