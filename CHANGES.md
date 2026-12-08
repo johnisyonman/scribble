@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## v1.2.1 — 2026-12-08
 
 - **Faster erase, no "Working…" popup.** The busy overlay is gone (it cost two
   extra e-ink refreshes and delayed the erase). Stroke points on the page are
