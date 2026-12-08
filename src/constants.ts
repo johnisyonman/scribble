@@ -9,7 +9,7 @@ export function dlog(...args: any[]): void {
 
 // Logged at each action start to confirm which build is actually live: pushing a
 // new .snplg doesn't always replace the running one. Bump per deploy.
-export const BUILD_TAG = 'v1.3.1';
+export const BUILD_TAG = 'v1.3.2-t';
 
 // Scribble detection: a scribble is a single CONSISTENT back-and-forth.
 // - MIN_CONCENTRATION: how aligned the stroke's segments are to one axis (0–1).
@@ -47,7 +47,7 @@ export const RESTORE_BUTTON_ID = 1;
 export const DIRECT_DELETE = true;
 
 // Test builds only: when the direct delete can't be used, show why in a dialog.
-export const DIAG = false;
+export const DIAG = true;
 
 // setLassoBoxState value applied right after the erase lasso is created, so the
 // selection isn't visible before the delete. 1 = hide the lasso box;

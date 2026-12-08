@@ -126,6 +126,7 @@ export async function eraseByScribble(
     dlog(`${LOG} erase: busy — ignoring`);
     return;
   }
+  const tStart = Date.now();
   let lassoOpen = false;
   let pageEls: any[] = [];
   let kept = new Set<any>(); // handed to restore.ts; must not be recycled here
@@ -201,9 +202,10 @@ export async function eraseByScribble(
         crossed.push({ el: e, box, num: e.numInPage, layer: e.layerNum });
       }
     });
+    const tScan = Date.now();
     dlog(
       `${LOG} erase: pageElements=${pageEls.length} crossed=${crossed.length} ` +
-        `getElementsMs=${tRead - t0} pointsMs=${Date.now() - tRead}`,
+        `getElementsMs=${tRead - t0} pointsMs=${tScan - tRead}`,
     );
 
     // Preferred: delete exactly the crossed strokes + the scribble by in-page
@@ -225,8 +227,21 @@ export async function eraseByScribble(
         PERM_FILE_WRITE,
         'Allow Scribble to delete the strokes directly, without showing a selection box.',
       ));
+    const tPerm = Date.now();
     if (canWrite) {
       directErr = await deleteByIndex([self!, ...crossed], page);
+      if (DIAG) {
+        const now = Date.now();
+        await notify(
+          `[Scribble timing] total=${now - tStart}ms\n` +
+            `permission(read)=${t0 - tStart}ms\n` +
+            `getElements=${tRead - t0}ms (${pageEls.length} els)\n` +
+            `readPoints=${tScan - tRead}ms\n` +
+            `permission(write)=${tPerm - tScan}ms\n` +
+            `deletePageElements=${now - tPerm}ms (${crossed.length + 1} strokes)` +
+            (directErr ? `\nerr=${directErr}` : ''),
+        );
+      }
       if (!directErr) {
         dlog(`${LOG} erase: direct delete crossed=${crossed.length} self=${selfSrc} ok`);
         // Not on the host undo stack — keep the deleted strokes (alive in the
