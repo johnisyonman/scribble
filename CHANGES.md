@@ -1,5 +1,15 @@
 # Changes
 
+## v1.2.3 (test build c) — 2026-12-08
+
+- **No selection at all.** Hiding the lasso (1.2.2 a/b) made no visible
+  difference, so erase now deletes the crossed strokes and the scribble
+  directly by in-page index (`deletePageElements`) — no lasso is created.
+  Side effect: only the strokes the scribble actually crosses are deleted,
+  not everything inside their bounding box. Falls back to the lasso path if
+  the direct delete fails. **Undo for this path still has to be checked on
+  the device.**
+
 ## v1.2.2 (test builds a/b) — 2026-12-08
 
 - **Selection no longer shown before the erase.** The lasso box is hidden

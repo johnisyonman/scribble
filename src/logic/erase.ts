@@ -12,7 +12,7 @@
  */
 
 import { PluginCommAPI, PluginFileAPI, PluginManager } from 'sn-plugin-lib';
-import { dlog, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
+import { dlog, DIRECT_DELETE, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
 import { acquireBusy, releaseBusy } from './busy';
 import { notify } from './notify';
 import {
@@ -45,6 +45,35 @@ function sameBbox(a: Bbox, b: Bbox, eps = 3): boolean {
     Math.abs(a.maxX - b.maxX) < eps &&
     Math.abs(a.maxY - b.maxY) < eps
   );
+}
+
+/**
+ * Deletes elements by (numInPage, layerNum) through PluginCommAPI
+ * .deletePageElements, one call per layer. True only if every call succeeded.
+ */
+async function deleteByIndex(
+  targets: { num: number; layer: number }[],
+  page: number,
+): Promise<boolean> {
+  const byLayer = new Map<number, number[]>();
+  for (const t of targets) {
+    if (!Number.isInteger(t.num) || t.num < 1) return false;
+    const layer = Number.isInteger(t.layer) ? t.layer : 0;
+    byLayer.set(layer, [...(byLayer.get(layer) ?? []), t.num]);
+  }
+  try {
+    for (const [layer, nums] of byLayer) {
+      const res: any = await (PluginCommAPI as any).deletePageElements(nums, page, layer);
+      if (!res?.success || res.result === false) {
+        dlog(`${LOG} erase: deletePageElements failed layer=${layer} ${JSON.stringify(res?.error)}`);
+        return false;
+      }
+    }
+    return true;
+  } catch (e) {
+    dlog(`${LOG} erase: deletePageElements threw: ${e}`);
+    return false;
+  }
 }
 
 export async function eraseByScribble(
@@ -121,24 +150,40 @@ export async function eraseByScribble(
     // Every stroke's points come from native in 2 bridge calls. Awaiting them
     // one stroke at a time made the scan cost (strokes × round-trip latency) —
     // the dominant erase cost on a full page. Issue them all at once instead.
-    const strokes = pageEls.filter(e => e?.type === TYPE_STROKE && e?.uuid !== scribbleEl?.uuid);
+    const strokes = pageEls.filter(e => e?.type === TYPE_STROKE);
     const allPts = await Promise.all(strokes.map(e => readStrokePoints(e)));
-    const crossed: { uuid: string; box: Bbox }[] = [];
+    const crossed: { uuid: string; box: Bbox; num: number; layer: number }[] = [];
+    // The scribble's own entry in getElements, needed to delete it by index.
+    let self: { num: number; layer: number } | null = null;
     strokes.forEach((e, i) => {
       const pts = allPts[i];
       const box = bboxOf(pts);
       if (!box || !bboxesOverlap(box, scribbleBox)) return; // cheap prefilter
       // Robust self-exclusion: the just-drawn stroke is ALSO in getElements,
       // often with a different uuid (uuid isn't consistent across SDK APIs), so
-      // the uuid check above can miss it. Skip it by geometry — otherwise a
-      // self-intersecting cursive word "crosses itself" and erases itself.
-      if (sameBbox(box, scribbleBox)) return;
-      if (polylinesCross(scribblePts, pts)) crossed.push({ uuid: e.uuid, box });
+      // match it by uuid OR geometry — otherwise a self-intersecting cursive
+      // word "crosses itself" and erases itself.
+      if (e?.uuid === scribbleEl?.uuid || sameBbox(box, scribbleBox)) {
+        if (!self) self = { num: e.numInPage, layer: e.layerNum };
+        return;
+      }
+      if (polylinesCross(scribblePts, pts)) {
+        crossed.push({ uuid: e.uuid, box, num: e.numInPage, layer: e.layerNum });
+      }
     });
     dlog(
       `${LOG} erase: pageElements=${pageEls.length} crossed=${crossed.length} ` +
         `getElementsMs=${tRead - t0} pointsMs=${Date.now() - tRead}`,
     );
+
+    // Preferred: delete exactly the crossed strokes + the scribble by in-page
+    // index. No lasso is created, so no selection box flashes on screen, and
+    // nothing un-crossed inside the union box is taken along. Falls back to the
+    // lasso pipeline if the scribble wasn't found or the call fails.
+    if (DIRECT_DELETE && self && (await deleteByIndex([self, ...crossed], page))) {
+      dlog(`${LOG} erase: direct delete crossed=${crossed.length} ok`);
+      return;
+    }
 
     // Lasso the union bbox of the crossed strokes plus the scribble itself.
     const region = unionBbox([scribbleBox, ...crossed.map(c => c.box)]);
