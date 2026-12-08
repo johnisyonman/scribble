@@ -24,6 +24,7 @@ import {
 } from '../constants';
 import { acquireBusy, releaseBusy } from './busy';
 import { notify } from './notify';
+import { rememberErase } from './restore';
 import {
   Bbox,
   bboxesOverlap,
@@ -127,6 +128,7 @@ export async function eraseByScribble(
   }
   let lassoOpen = false;
   let pageEls: any[] = [];
+  let kept = new Set<any>(); // handed to restore.ts; must not be recycled here
   try {
     // No "Working…" overlay: showing/closing the plugin view costs two extra
     // full e-ink refreshes and delays the erase itself, for a message the user
@@ -173,7 +175,7 @@ export async function eraseByScribble(
     // the dominant erase cost on a full page. Issue them all at once instead.
     const strokes = pageEls.filter(e => e?.type === TYPE_STROKE);
     const allPts = await Promise.all(strokes.map(e => readStrokePoints(e)));
-    const crossed: { uuid: string; box: Bbox; num: number; layer: number }[] = [];
+    const crossed: { el: any; box: Bbox; num: number; layer: number }[] = [];
     // The scribble's own entry in getElements, needed to delete it by index.
     let self: { num: number; layer: number } | null = null;
     strokes.forEach((e, i) => {
@@ -196,7 +198,7 @@ export async function eraseByScribble(
         return;
       }
       if (polylinesCross(scribblePts, pts)) {
-        crossed.push({ uuid: e.uuid, box, num: e.numInPage, layer: e.layerNum });
+        crossed.push({ el: e, box, num: e.numInPage, layer: e.layerNum });
       }
     });
     dlog(
@@ -227,6 +229,10 @@ export async function eraseByScribble(
       directErr = await deleteByIndex([self!, ...crossed], page);
       if (!directErr) {
         dlog(`${LOG} erase: direct delete crossed=${crossed.length} self=${selfSrc} ok`);
+        // Not on the host undo stack — keep the deleted strokes (alive in the
+        // native element cache) for the toolbar "Restore" button.
+        rememberErase(filePath, page, crossed.map(c => c.el));
+        kept = new Set(crossed.map(c => c.el));
         return;
       }
     }
@@ -301,6 +307,7 @@ export async function eraseByScribble(
       try { await PluginCommAPI.setLassoBoxState(2); } catch (e) { dlog(`${LOG} erase: setLassoBoxState failed: ${e}`); }
     }
     for (const e of pageEls) {
+      if (kept.has(e)) continue;
       try { e?.recycle?.(); } catch { /* ignore */ }
     }
     releaseBusy();

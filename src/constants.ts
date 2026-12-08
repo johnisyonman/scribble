@@ -9,7 +9,7 @@ export function dlog(...args: any[]): void {
 
 // Logged at each action start to confirm which build is actually live: pushing a
 // new .snplg doesn't always replace the running one. Bump per deploy.
-export const BUILD_TAG = 'v1.2.5-e';
+export const BUILD_TAG = 'v1.3.0';
 
 // Scribble detection: a scribble is a single CONSISTENT back-and-forth.
 // - MIN_CONCENTRATION: how aligned the stroke's segments are to one axis (0–1).
@@ -36,14 +36,18 @@ export const REVERSAL_DEADBAND_FRAC = 0.1;
 // px so boundary strokes are comfortably inside.
 export const LASSO_PAD_PX = 8;
 
+// Toolbar button that re-inserts the strokes of the last direct erase.
+export const RESTORE_BUTTON_ID = 1;
+
 // Erase by deleting the crossed strokes + scribble directly by in-page index
 // (PluginCommAPI.deletePageElements) instead of lasso → deleteLassoElements.
-// No selection flashes on screen. Undo support for this path is unverified
-// on-device; set false to go back to the lasso pipeline.
+// No selection flashes on screen. NOT on the host undo stack (confirmed
+// on-device) — recovery is the plugin's own Restore toolbar button
+// (restore.ts). Set false to go back to the lasso pipeline (host undo).
 export const DIRECT_DELETE = true;
 
 // Test builds only: when the direct delete can't be used, show why in a dialog.
-export const DIAG = true;
+export const DIAG = false;
 
 // setLassoBoxState value applied right after the erase lasso is created, so the
 // selection isn't visible before the delete. 1 = hide the lasso box;

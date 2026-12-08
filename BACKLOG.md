@@ -21,6 +21,16 @@ item once the corresponding feature is implemented and confirmed.
 | CR-003 | 1-indexed page/element indices — not applicable, Scribble doesn't use the affected APIs | Done |
 | CR-004 | Faster large-area erase via modifyPageElements — rejected, premise doesn't hold (delete step already batched; real cost is the read/crossing-scan step, untouched by this SDK release) | Rejected |
 
+## Ask Ratta: undoable direct delete (or a plugin-callable area eraser)
+
+1.3.0 erases with `PluginCommAPI.deletePageElements` (no lasso box), which is
+not on the host undo stack — the plugin offers its own Restore button
+instead. The docs list undo/redo only for insertText, insertTextLink,
+modifyLassoLink, modifyLassoText, modifyLassoTitle, setLassoStrokeLink and
+setLassoTitle. Request either undo support for `deletePageElements`, or an
+API to run the host's area eraser on a path, or a way to create a lasso that
+is never drawn. Then drop the Restore button.
+
 ## Delete not persisting on some firmware (blocked on Ratta)
 
 On some devices/firmware (reported on Manta + one other), `deleteLassoElements`

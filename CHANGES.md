@@ -1,5 +1,18 @@
 # Changes
 
+## v1.3.0 — 2026-12-08
+
+- **Erase without a selection box.** Scribble deletes exactly the strokes the
+  scribble crosses (plus the scribble) directly, so no lasso selection
+  appears, and nothing else inside the area is taken along. Needs the
+  **file write** permission, asked once on the first erase; if you decline,
+  erase falls back to the old lasso way.
+- **Restore button instead of Undo.** The direct delete isn't recorded in the
+  note's Undo (a Supernote limitation). Use the new **Restore erase** toolbar
+  button to put the last erased strokes back. Only the last erase is kept,
+  and only until the plugin restarts.
+- Test builds 1.2.2–1.2.5 superseded.
+
 ## v1.2.5 (test build e) — 2026-12-08
 
 - 1.2.4-d's dialog showed why the direct delete fell back: `deletePageElements`
