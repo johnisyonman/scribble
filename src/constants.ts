@@ -9,7 +9,7 @@ export function dlog(...args: any[]): void {
 
 // Logged at each action start to confirm which build is actually live: pushing a
 // new .snplg doesn't always replace the running one. Bump per deploy.
-export const BUILD_TAG = 'v1.2.1';
+export const BUILD_TAG = 'v1.2.2-a';
 
 // Scribble detection: a scribble is a single CONSISTENT back-and-forth.
 // - MIN_CONCENTRATION: how aligned the stroke's segments are to one axis (0–1).
@@ -35,6 +35,12 @@ export const REVERSAL_DEADBAND_FRAC = 0.1;
 // text erases but the scribble doesn't. Pad the rect outward by this many screen
 // px so boundary strokes are comfortably inside.
 export const LASSO_PAD_PX = 8;
+
+// setLassoBoxState value applied right after the erase lasso is created, so the
+// selection isn't visible before the delete. 1 = hide the lasso box;
+// 3 = fully hide (box and the lassoed elements). 3 hides more but is meant for
+// custom toolbars — confirm on-device that deleteLassoElements still works.
+export const LASSO_HIDE_STATE: 1 | 3 = 3;
 
 // Gates PluginFileAPI.getElements/getPageSize (direct file reads, even on the
 // currently-open file). The lasso-delete pipeline (PluginCommAPI) needs no

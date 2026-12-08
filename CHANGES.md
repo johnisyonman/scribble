@@ -1,5 +1,14 @@
 # Changes
 
+## v1.2.2 (test builds a/b) — 2026-12-08
+
+- **Selection no longer shown before the erase.** The lasso box is hidden
+  right after it's created, and the extra "what got selected" read before the
+  delete is gone, so the strokes just disappear. Two test builds: `-a` hides
+  the box and the selected strokes (`setLassoBoxState(3)`), `-b` hides only
+  the box (`setLassoBoxState(1)`). Keep whichever erases correctly and looks
+  better.
+
 ## v1.2.1 — 2026-12-08
 
 - **Faster erase, no "Working…" popup.** The busy overlay is gone (it cost two

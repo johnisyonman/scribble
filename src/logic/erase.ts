@@ -12,7 +12,7 @@
  */
 
 import { PluginCommAPI, PluginFileAPI, PluginManager } from 'sn-plugin-lib';
-import { dlog, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
+import { dlog, LASSO_HIDE_STATE, LASSO_PAD_PX, LOG, PERM_FILE_READ } from '../constants';
 import { acquireBusy, releaseBusy } from './busy';
 import { notify } from './notify';
 import {
@@ -176,15 +176,22 @@ export async function eraseByScribble(
     // corrupt the host's element list across the next mutation).
     lassoOpen = true;
 
-    const selRes: any = await PluginCommAPI.getLassoElements();
-    const selected: any[] = selRes?.success ? (selRes.result ?? []) : [];
-    if (selected.length === 0) {
-      dlog(`${LOG} erase: lasso selected nothing — aborting`);
-      return;
+    // Hide the lasso box at once so the user doesn't see a selection appear
+    // before the strokes vanish. The host draws the box as soon as
+    // lassoElements returns and only allows setLassoBoxState on an existing
+    // lasso, so this is as early as it can go. Failure here is cosmetic.
+    try {
+      await PluginCommAPI.setLassoBoxState(LASSO_HIDE_STATE);
+    } catch (e) {
+      dlog(`${LOG} erase: hide lasso failed: ${e}`);
     }
 
+    // No getLassoElements round-trip before the delete: it only fed a log line
+    // and an empty-selection check, and every bridge call here keeps the
+    // selection on screen longer. The lasso always encloses at least the
+    // scribble itself, so it is never empty here.
     const del: any = await PluginCommAPI.deleteLassoElements();
-    dlog(`${LOG} erase: deleted=${selected.length} crossed=${crossed.length} success=${del?.success}`);
+    dlog(`${LOG} erase: crossed=${crossed.length} success=${del?.success}`);
   } catch (err) {
     console.error(`${LOG} eraseByScribble failed:`, err);
   } finally {
